@@ -507,6 +507,37 @@ test('composed directive policy - a policy that cannot be resolved stops the plu
   }
 })
 
+test('composed directive policy - every policy that cannot be resolved is reported, by position when a field has several', async (t) => {
+  t.plan(2)
+
+  const error = await registerError(t, {
+    schema: `
+      ${sdl}
+
+      type Message @auth(checks: [{ scope: "" }]) {
+        title: String
+      }
+
+      type Query {
+        message: Message
+        add: Boolean @auth(checks: [{ scope: "" }])
+        subtract: Boolean @auth(checks: [{ scope: "a" }]) @auth(checks: [{ scope: "a" }], relation: MAYBE)
+        multiply: Boolean @auth(checks: [{ scope: "a" }])
+      }
+    `,
+    resolvers: {},
+    authDirective: 'auth',
+    composedPolicy: directiveComposedPolicy
+  })
+
+  t.assert.strictEqual(error.code, 'MER_AUTH_ERR_INVALID_POLICY')
+  t.assert.strictEqual(error.message, [
+    'Invalid auth policy on Message: each check requires a non-empty scope',
+    'Query.add: each check requires a non-empty scope',
+    'Query.subtract (@auth #2): relation must be either AND or OR'
+  ].join('; '))
+})
+
 test('composed directive policy - a relation that is not an enum stops the plugin from registering', async (t) => {
   t.plan(1)
 
@@ -753,6 +784,38 @@ test('composed external policy - a policy that cannot be resolved stops the plug
     })
     t.assert.strictEqual(error.message, message)
   }
+})
+
+test('composed external policy - every policy that cannot be resolved is reported, by position when a field has several', async (t) => {
+  t.plan(2)
+
+  const error = await registerError(t, {
+    schema: 'type Query { anyScope: Boolean everyScope: Boolean }',
+    resolvers: {},
+    mode: 'external',
+    policy: {
+      Query: {
+        __typePolicy: { checks: { scope: 'a' } },
+        anyScope: { checks: [{ scope: 'a' }], relation: 'AND' },
+        everyScope: [{ checks: [{ scope: 'a' }] }, { checks: [{ scope: '' }] }]
+      }
+    },
+    composedPolicy: {
+      evaluate: evaluateScopeCheck,
+      validate: check => {
+        if (check.scope === '') {
+          throw new Error('each check requires a non-empty scope')
+        }
+      }
+    }
+  })
+
+  t.assert.strictEqual(error.code, 'MER_AUTH_ERR_INVALID_POLICY')
+  t.assert.strictEqual(error.message, [
+    'Invalid auth policy on Query: checks must be an array',
+    "Query.anyScope: relation must be either 'and' or 'or'",
+    'Query.everyScope (policy #2): each check requires a non-empty scope'
+  ].join('; '))
 })
 
 test('composed external policy - an async validate stops the plugin from registering', async (t) => {
